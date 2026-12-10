@@ -1,0 +1,81 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: retrion-api
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./storage:/app/storage
+    env_file:
+      - .env
+    environment:
+      - CHROMA_COLLECTION_NAME=rag-benchmark
+      - API_HOST=0.0.0.0
+      - API_PORT=8080
+      - CORS_ORIGINS=http://localhost,http://localhost:5173
+      - RESULTS_DIR=/app/storage/results
+      - RAW_DATA_DIR=/app/data/raw
+      - PROCESSED_DATA_DIR=/app/data/processed
+      - TRULENS_DATABASE_URL=sqlite:////app/storage/trulens.db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    networks:
+      - retrion-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: retrion-frontend
+    ports:
+      - "80:80"
+    environment:
+      - PORT=80
+      - API_UPSTREAM=http://api:8080
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - retrion-network
+
+  mlflow:
+    image: python:3.11-slim
+    container_name: retrion-mlflow
+    profiles: ["mlflow"]
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./storage/mlflow:/mlflow
+    command: >
+      bash -c "pip install mlflow --quiet &&
+               mlflow server
+               --host 0.0.0.0
+               --port 5000
+               --backend-store-uri sqlite:////mlflow/mlflow.db
+               --default-artifact-root /mlflow/artifacts"
+    restart: unless-stopped
+    networks:
+      - retrion-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+networks:
+  retrion-network:
+    driver: bridge
